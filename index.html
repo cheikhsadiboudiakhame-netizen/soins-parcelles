@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Soins aux Parcelles Assainies</title>
-<meta name="claude:search" content="Prototype d’annuaire des structures de santé des Parcelles Assainies (Dakar). On cherche un service, on voit les structures sur un schéma et la plus proche. Les services, lits et horaires sont fictifs.">
+<meta name="claude:search" content="Prototype d’annuaire des structures de santé des Parcelles Assainies (Dakar). On cherche un service, on voit les structures sur une carte, avec l’itinéraire et la plus proche. Les services, lits et horaires sont fictifs.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
@@ -20,6 +20,7 @@ button,.go{cursor:pointer;background:var(--sea);color:var(--on);border-color:var
 #map{height:380px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;isolation:isolate}
 details{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:10px 12px}
 summary{cursor:pointer;font-weight:700}small{display:block;color:var(--mute);font-weight:400}
+.ph{display:block;width:100%;max-height:260px;object-fit:cover;border-radius:8px}#rt:not(:empty){background:var(--card);border:2px solid var(--sea);border-radius:8px;padding:8px 12px;margin-bottom:8px}
 .go{display:inline-block;padding:9px 14px;border-radius:8px;text-decoration:none}
 </style>
 </head>
@@ -34,6 +35,7 @@ summary{cursor:pointer;font-weight:700}small{display:block;color:var(--mute);fon
 <label style="display:block;margin-bottom:8px"><input id="o" type="checkbox" style="width:auto;margin:0 8px 0 0">Ouvert maintenant (selon des horaires à vérifier)</label>
 <button id="me">Trouver la structure la plus proche</button>
 <small id="msg" role="status">Vous pouvez aussi toucher la carte pour indiquer où vous êtes.</small>
+<div id="rt" role="status"></div>
 <div id="map" aria-label="Carte des structures de santé"></div>
 <div id="list"></div>
 </main>
@@ -58,7 +60,7 @@ if(window.L){
  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
  map.fitBounds(D.map(d=>[d[2],d[3]]),{padding:[25,25]});
  marks=L.layerGroup().addTo(map);
- map.on("click",e=>{pos=[e.latlng.lat,e.latlng.lng];$("msg").textContent="Position choisie sur la carte.";draw();});
+ map.on("click",e=>{pos=[e.latlng.lat,e.latlng.lng];clearRoute();$("msg").textContent="Position choisie sur la carte.";draw();});
 }else $("map").textContent="La carte ne peut pas se charger. Vérifiez la connexion Internet.";
 const dist=d=>Math.hypot((d[3]-pos[1])*107650,(d[2]-pos[0])*110650);
 const fmt=m=>m<1000?Math.round(m/10)*10+" m":(m/1000).toFixed(1).replace(".",",")+" km";
@@ -73,19 +75,36 @@ function draw(open){
   if(pos)L.circleMarker(pos,{radius:8,color:"#10282f",weight:3,fillColor:"#ffd34d",fillOpacity:1}).bindTooltip("Vous",{permanent:true}).addTo(marks);
  }
  $("list").innerHTML=R.map((d,n)=>`<details id="f${D.indexOf(d)}" ${open===D.indexOf(d)?"open":""}><summary>${d[1]} (${d[0]})<small>${pos?fmt(dist(d))+" à vol d’oiseau"+(n?"":", la plus proche"):d[0]=="SP"?"Secours":"Touchez pour voir la fiche"}${d[0]=="SP"?"":isOpen(d)?" · Ouvert maintenant (à vérifier)":" · Fermé à cette heure (à vérifier)"}</small></summary>
+ <img class="ph" loading="lazy" src="photos/${d[0]}.jpg" alt="Photo : ${d[1]}" onerror="this.remove()">
  <p><b>Services${d[0]=="SP"?"":" (fictifs)"} :</b> ${d[4].join(", ")}</p>${d[5]?`<p><b>Lits (fictif) :</b> ${d[5]}<br><b>Jours :</b> ${d[0]=="CS"?"Tous les jours (fictif)":"Consultations du lundi au samedi (à confirmer)"}<br><b>Horaires (fictifs) :</b> ${d[6]}</p><p><b>Téléphone :</b> à compléter<br><b>Tarifs :</b> à renseigner<br><b>Couverture maladie acceptée :</b> à renseigner</p>`:""}
- <a class="go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${d[2]},${d[3]}">Voir l’itinéraire</a></details>`).join("")||"<p>Aucune structure à afficher. Modifiez les filtres. Les cliniques, cabinets privés et pharmacies apparaîtront quand leurs données seront ajoutées.</p>";
+ <button data-i="${D.indexOf(d)}" data-m="foot">Itinéraire à pied</button><button data-i="${D.indexOf(d)}" data-m="car">Itinéraire en voiture</button>
+ <a target="_blank" rel="noopener" style="color:var(--sea)" href="https://www.google.com/maps/dir/?api=1&destination=${d[2]},${d[3]}">Ouvrir dans Google Maps</a></details>`).join("")||"<p>Aucune structure à afficher. Modifiez les filtres. Les cliniques, cabinets privés et pharmacies apparaîtront quand leurs données seront ajoutées.</p>";
 }
-$("q").oninput=$("s").onchange=$("t").onchange=$("o").onchange=()=>draw();
-$("me").onclick=()=>{
- const no=()=>$("msg").textContent="Position indisponible ici. Touchez la carte à l’endroit où vous êtes.";
+let line=null,req=0;
+const clearRoute=()=>{req++;if(line){line.remove();line=null;}$("rt").textContent="";};
+function locate(ok){
+ const no=()=>{$("msg").textContent="Position indisponible. Touchez la carte à l’endroit où vous êtes, puis réessayez.";$("rt").textContent=$("msg").textContent;};
  if(!navigator.geolocation)return no();
  $("msg").textContent="Recherche de votre position…";
- navigator.geolocation.getCurrentPosition(r=>{
-  pos=[r.coords.latitude,r.coords.longitude];
-  $("msg").textContent="Position trouvée.";if(map)map.setView(pos,15);draw();
- },no,{timeout:10000});
-};
+ navigator.geolocation.getCurrentPosition(r=>{pos=[r.coords.latitude,r.coords.longitude];$("msg").textContent="Position trouvée.";clearRoute();draw();ok();},no,{timeout:10000});
+}
+async function route(d,m){
+ if(!map)return;
+ clearRoute();const n=req;
+ $("rt").textContent="Calcul de l’itinéraire…";$("rt").scrollIntoView({block:"nearest"});
+ try{
+  const r=await fetch(`https://routing.openstreetmap.de/routed-${m}/route/v1/driving/${pos[1]},${pos[0]};${d[3]},${d[2]}?overview=full&geometries=geojson`);
+  const j=await r.json();
+  if(n!==req)return;
+  const t=j.routes[0];
+  line=L.polyline(t.geometry.coordinates.map(c=>[c[1],c[0]]),{color:"#d9480f",weight:5}).addTo(map);
+  map.fitBounds(line.getBounds(),{padding:[30,30]});
+  $("rt").textContent=`${d[1]} : ${fmt(t.distance)}, environ ${Math.max(1,Math.round(t.duration/60))} min ${m=="foot"?"à pied":"en voiture, sans tenir compte des embouteillages"}. Calcul : OSRM (FOSSGIS), données OpenStreetMap.`;
+ }catch(e){if(n===req)$("rt").textContent="Itinéraire indisponible pour le moment. Utilisez « Ouvrir dans Google Maps ».";}
+}
+$("list").onclick=e=>{const b=e.target.closest("button[data-m]");if(!b)return;const go=()=>route(D[b.dataset.i],b.dataset.m);pos?go():locate(go);};
+$("q").oninput=$("s").onchange=$("t").onchange=$("o").onchange=()=>draw();
+$("me").onclick=()=>locate(()=>{if(map)map.setView(pos,15);});
 draw();
 </script>
 </body>
