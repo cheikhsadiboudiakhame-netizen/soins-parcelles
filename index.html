@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Soins aux Parcelles Assainies</title>
+<meta name="claude:search" content="Prototype d’annuaire des structures de santé des Parcelles Assainies (Dakar). On cherche un service, on voit les structures sur un schéma et la plus proche. Les services, lits et horaires sont fictifs.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#f3f7f8;--card:#fff;--ink:#10282f;--mute:#53696f;--line:#cfdde0;--sea:#08697a;--on:#fff;--alert:#b3261e;--warn:#fff0c2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d1c21;--card:#152a30;--ink:#e6f1f3;--mute:#9db6bc;--line:#2d474e;--sea:#62c3d1;--on:#06232a;--alert:#ff8a80;--warn:#4a3d12}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1c21;--card:#152a30;--ink:#e6f1f3;--mute:#9db6bc;--line:#2d474e;--sea:#62c3d1;--on:#06232a;--alert:#ff8a80;--warn:#4a3d12}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:16px}h1{font-size:1.6rem;line-height:1.15;margin:0 0 8px}
+.warn{background:var(--warn);padding:8px 12px;border-radius:6px;font-size:.88rem}
+.urg{display:flex;gap:8px;margin:10px 0}.urg a{flex:1;text-align:center;border:2px solid var(--alert);color:var(--alert);border-radius:8px;padding:9px;font-weight:700;text-decoration:none}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%;margin-bottom:8px}
+button,.go{cursor:pointer;background:var(--sea);color:var(--on);border-color:var(--sea);font-weight:600}
+#map{height:380px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;isolation:isolate}
+details{background:var(--card);border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:10px 12px}
+summary{cursor:pointer;font-weight:700}small{display:block;color:var(--mute);font-weight:400}
+.go{display:inline-block;padding:9px 14px;border-radius:8px;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Soins aux Parcelles Assainies</h1>
+<div class="warn"><b>Prototype de test.</b> Les points GPS viennent du terrain. Les services, lits et horaires sont <b>inventés</b> et les jours de travail restent à confirmer : ne les utilisez pas pour vous soigner.</div>
+<div class="urg"><a href="tel:1515">SAMU 1515</a><a href="tel:18">Pompiers 18</a></div>
+<input id="q" type="search" placeholder="Chercher un nom ou une unité" aria-label="Chercher">
+<select id="t" aria-label="Type de structure"><option value="">Tous les types</option><option>Poste de santé</option><option>Centre de santé</option><option>Clinique</option><option>Cabinet privé</option><option>Pharmacie</option><option>Secours</option></select>
+<select id="s" aria-label="Service"><option value="">Tous les services</option></select>
+<label style="display:block;margin-bottom:8px"><input id="o" type="checkbox" style="width:auto;margin:0 8px 0 0">Ouvert maintenant (selon des horaires à vérifier)</label>
+<button id="me">Trouver la structure la plus proche</button>
+<small id="msg" role="status">Vous pouvez aussi toucher la carte pour indiquer où vous êtes.</small>
+<div id="map" aria-label="Carte des structures de santé"></div>
+<div id="list"></div>
+</main>
+<script>
+const B=["Consultation","Vaccination"],M=["Maternité","Consultation prénatale","Planification familiale"];
+const D=[
+["U8","Poste de santé Unité 8",14.75701570,-17.42997369,[...B,...M],6,"8h–17h"],
+["22","Poste de santé 22",14.75123994,-17.44497478,[...B,"Pharmacie"],4,"8h–16h"],
+["U26","Poste de santé Unité 26",14.75369168,-17.45235102,[...B,...M,"Pharmacie"],8,"8h–17h"],
+["N20","Poste de santé Norade 20",14.75568892,-17.44621723,[...B,"Pédiatrie"],3,"8h–16h"],
+["16","Poste de santé 16",14.76276993,-17.44345655,[...B,"Planification familiale"],5,"8h–17h"],
+["U9","Poste de santé Unité 9",14.76324521,-17.43491063,[...B,...M],6,"8h–17h"],
+["CS","Centre de santé Mame Abdou Aziz Sy Dabakh",14.75728885,-17.43849448,[...B,...M,"Urgences","Pédiatrie","Laboratoire","Radiologie","Pharmacie"],40,"24h/24"],
+["SP","Sapeurs-pompiers",14.76099362,-17.43713300,["Secours d’urgence"]]
+];
+const $=i=>document.getElementById(i);let pos=null;
+const T=d=>d[0]=="CS"?"Centre de santé":d[0]=="SP"?"Secours":"Poste de santé";
+const isOpen=d=>{if(d[0]=="SP")return null;if(d[6]=="24h/24")return true;const n=new Date(),h=n.getUTCHours()+n.getUTCMinutes()/60,[a,b]=d[6].match(/\d+/g).map(Number);return n.getUTCDay()>0&&h>=a&&h<b};
+let map=null,marks=null;
+if(window.L){
+ map=L.map("map");
+ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+ map.fitBounds(D.map(d=>[d[2],d[3]]),{padding:[25,25]});
+ marks=L.layerGroup().addTo(map);
+ map.on("click",e=>{pos=[e.latlng.lat,e.latlng.lng];$("msg").textContent="Position choisie sur la carte.";draw();});
+}else $("map").textContent="La carte ne peut pas se charger. Vérifiez la connexion Internet.";
+const dist=d=>Math.hypot((d[3]-pos[1])*107650,(d[2]-pos[0])*110650);
+const fmt=m=>m<1000?Math.round(m/10)*10+" m":(m/1000).toFixed(1).replace(".",",")+" km";
+[...new Set(D.flatMap(d=>d[4]))].sort().forEach(v=>$("s").add(new Option(v,v)));
+function draw(open){
+ const q=$("q").value.toLowerCase(),s=$("s").value;
+ let R=D.filter(d=>d[1].toLowerCase().includes(q)&&(!s||d[4].includes(s))&&(!$("t").value||T(d)===$("t").value)&&(!$("o").checked||isOpen(d)===true));
+ if(pos)R.sort((a,b)=>dist(a)-dist(b));
+ if(map){
+  marks.clearLayers();
+  R.forEach(d=>L.circleMarker([d[2],d[3]],{radius:d[0]=="CS"?11:8,color:"#fff",weight:2,fillOpacity:1,fillColor:d[0]=="SP"?"#b3261e":"#08697a",bubblingMouseEvents:false}).bindTooltip(d[1]).on("click",()=>{const i=D.indexOf(d);draw(i);$("f"+i).scrollIntoView({block:"nearest"})}).addTo(marks));
+  if(pos)L.circleMarker(pos,{radius:8,color:"#10282f",weight:3,fillColor:"#ffd34d",fillOpacity:1}).bindTooltip("Vous",{permanent:true}).addTo(marks);
+ }
+ $("list").innerHTML=R.map((d,n)=>`<details id="f${D.indexOf(d)}" ${open===D.indexOf(d)?"open":""}><summary>${d[1]} (${d[0]})<small>${pos?fmt(dist(d))+" à vol d’oiseau"+(n?"":", la plus proche"):d[0]=="SP"?"Secours":"Touchez pour voir la fiche"}${d[0]=="SP"?"":isOpen(d)?" · Ouvert maintenant (à vérifier)":" · Fermé à cette heure (à vérifier)"}</small></summary>
+ <p><b>Services${d[0]=="SP"?"":" (fictifs)"} :</b> ${d[4].join(", ")}</p>${d[5]?`<p><b>Lits (fictif) :</b> ${d[5]}<br><b>Jours :</b> ${d[0]=="CS"?"Tous les jours (fictif)":"Consultations du lundi au samedi (à confirmer)"}<br><b>Horaires (fictifs) :</b> ${d[6]}</p><p><b>Téléphone :</b> à compléter<br><b>Tarifs :</b> à renseigner<br><b>Couverture maladie acceptée :</b> à renseigner</p>`:""}
+ <a class="go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${d[2]},${d[3]}">Voir l’itinéraire</a></details>`).join("")||"<p>Aucune structure à afficher. Modifiez les filtres. Les cliniques, cabinets privés et pharmacies apparaîtront quand leurs données seront ajoutées.</p>";
+}
+$("q").oninput=$("s").onchange=$("t").onchange=$("o").onchange=()=>draw();
+$("me").onclick=()=>{
+ const no=()=>$("msg").textContent="Position indisponible ici. Touchez la carte à l’endroit où vous êtes.";
+ if(!navigator.geolocation)return no();
+ $("msg").textContent="Recherche de votre position…";
+ navigator.geolocation.getCurrentPosition(r=>{
+  pos=[r.coords.latitude,r.coords.longitude];
+  $("msg").textContent="Position trouvée.";if(map)map.setView(pos,15);draw();
+ },no,{timeout:10000});
+};
+draw();
+</script>
+</body>
+</html>
